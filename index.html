@@ -169,10 +169,11 @@
     background:radial-gradient(circle at 35% 35%,#ffe9b8,#9c7a3c 60%,#5a4316); box-shadow:0 1px 2px rgba(0,0,0,.5); }
   .nail-tl{top:8px;left:10px;} .nail-tr{top:8px;right:10px;} .nail-bl{bottom:8px;left:10px;} .nail-br{bottom:8px;right:10px;}
   #q-counter { font-size:14px; font-weight:bold; color:#ffe3b3; margin-bottom:4px; }
-  #q-text {
+  #q-text { word-break:keep-all; overflow-wrap:anywhere; text-wrap:balance; /* ことばの切れ目（空白）で改行する */
     font-size:clamp(22px,3.6vw,34px); font-weight:900; color:#fff7e0; line-height:1.35;
     text-shadow:0 2px 0 rgba(0,0,0,.45);
   }
+  #q-text .nobr { white-space:nowrap; }
   #q-text .target { color:var(--gold); font-size:1.25em; padding:0 2px; }
 
   /* ---- モンスター（選択肢）＝ 大きな漢字カード＋小さなスライム ---- */
@@ -1413,7 +1414,7 @@ function forceBoss(){
 
 /* 「きいろ」の「き」→ かぎかっこ内を強調表示 */
 function formatQuestion(text){
-  return text.replace(/「([^」]+)」/g, '「<span class="target">$1</span>」');
+  return text.replace(/「([^」]+)」(の?)/g, '<span class="nobr">「<span class="target">$1</span>」$2</span>');
 }
 
 /* ---------- タイマー（廃止：時間で急かさず、じっくり字を見比べられるように）----------
