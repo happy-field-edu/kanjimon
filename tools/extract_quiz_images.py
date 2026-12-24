@@ -22,18 +22,22 @@ CORNERS = {
     5: ((70,78),  (868,152), (115,765), (903,785)),
     6: ((140,152),(915,68),  (135,750), (922,750)),
     7: ((107,172),(837,182), (122,837), (827,838)),
+    8: ((150,170),(838,148), (160,762), (822,765)),
+    9: ((60,75),  (862,75),  (62,765),  (860,768)),
 }
 ROWS, COLS = 4, 8
+CORE = 0.80      # ページの筆圧に対して、これ以上濃い芯がある塊を字の画とみなす
 
 # 筆圧がとても薄く、消し跡と重なっている画だけ手で位置を指定する
 # 字の名前: [(始点x,y, 終点x,y, 太さ), ...]  座標は CORNERS と同じ（高さ1400）
 FAINT_STROKES = {
     "q405_4": [(567,767, 550,783, 7), (566,786, 547,803, 7), (569,808, 546,826, 8)],   # 形の「彡」
+    "q406_2": [(629,359, 594,396, 4)],                                                 # 考の長い払いの先
 }
 # 上の線以外を白にする範囲（このx座標より右）
 FAINT_ONLY_RIGHT_OF = {"q405_4": 544.5}
 # 濃く残った消し跡を白にする範囲 (x0, y0, x1, y1)
-ERASE = {"q208_2": (857, 232, 867, 249.5)}
+ERASE = {"q208_2": (857, 232, 867, 249.5), "q403_3": (348.5, 572, 360, 594)}
 
 # 消し跡が字の線につながっている字。濃い芯のすぐ近くだけを残す（目で見て選んだもの）
 SMUDGY = set("""q102_4 q103_3 q105_2 q105_3 q201_1 q203_1 q203_2 q204_3 q206_1 q206_3 q207_3 q207_4
@@ -78,11 +82,12 @@ def process(page, src, out):
     # 濃い芯をもつ塊だけ採用（うすい黒ずみ・裏うつりは芯がないので落ちる）
     lbl, n = ndi.label(ink > 0.20, structure=np.ones((3, 3)))
     idx = np.arange(1, n+1)
-    core = ndi.sum(ink > 0.36, lbl, idx)
+    level = np.median(ink[ink > 0.30])                    # このページの筆圧（薄いページほど小さい）
+    core = ndi.sum(ink > min(0.36, level*CORE), lbl, idx)
     area = ndi.sum(np.ones_like(ink), lbl, idx)
     boxes = ndi.find_objects(lbl)
     com = ndi.center_of_mass(np.ones_like(ink), lbl, idx)
-    keep = [i for i in range(n) if core[i] >= 12*k and area[i] >= 25*k]
+    keep = [i for i in range(n) if core[i] >= 6*k and area[i] >= 25*k]
 
     tl, tr, bl, br = [np.array(c)*k for c in CORNERS[page]]
     cen = np.array([[(tl*(1-c/7)+tr*c/7)*(1-r/3) + (bl*(1-c/7)+br*c/7)*r/3
@@ -102,7 +107,7 @@ def process(page, src, out):
                 ys = [boxes[i][0].start for i in m]+[boxes[i][0].stop for i in m]
                 cen[j] = ((min(xs)+max(xs))/2, (min(ys)+max(ys))/2)
 
-    report = []
+    report, cover = [], np.zeros(ink.shape, bool)
     for j, m in own.items():
         r, c = divmod(j, COLS)
         name = f"q{page}{c+1:02d}_{r+1}"
@@ -139,6 +144,7 @@ def process(page, src, out):
             g[:, max(0, int(FAINT_ONLY_RIGHT_OF[name]*k)-sl[1].start):] = 0
         for (ax, ay, bx, by, t) in FAINT_STROKES.get(name, []):
             g = add_faint(g, ink[sl], sl, k, ax, ay, bx, by, t)
+        cover[sl] |= g > 0.3
         g = (255*(1-g)).astype(np.uint8)
         h, w = g.shape; side = int(max(h, w)*1.2)
         cv = np.full((side, side), 255, np.uint8)
@@ -150,7 +156,17 @@ def process(page, src, out):
     lo, hiy = cen[:, 1].min()-pitch[1]*.7, cen[:, 1].max()+pitch[1]*.7
     left = [(int(com[i][1]/k), int(com[i][0]/k), int(area[i])) for i in keep
             if i not in used and lo < com[i][0] < hiy]
-    print(f"page{page}:", "要確認" if report else "OK", report, "未割当:", left)
+    # 写真にはインクがあるのに画像へ入らなかった所（画の欠け候補。消し跡かどうかは目で見て判断する）
+    miss = (ink > level*0.6) & ~ndi.binary_dilation(cover, iterations=round(1.5*k))
+    ml, mn = ndi.label(miss, structure=np.ones((3, 3)))
+    mc = ndi.center_of_mass(miss, ml, np.arange(1, mn+1)); ma = np.bincount(ml.ravel())[1:]
+    missed = [(round(x/k), round(y/k), int(a)) for (y, x), a in zip(mc, ma)
+              if a > 5*k*k and lo < y < hiy and np.abs((np.array([x, y])-cen)/pitch).max(1).min() < .5]
+    print(f"page{page} 欠け候補:", missed)
+    # 捨てた塊のうち、字の画かもしれない大きさ・濃さのもの
+    drop = [(round(com[i][1]/k), round(com[i][0]/k), int(area[i]), round(float(ink[boxes[i]].max()), 2))
+            for i in range(n) if i not in set(keep) and area[i] > 14*k*k and com[i][0] < hiy and com[i][0] > lo]
+    print(f"page{page}: 筆圧{level:.2f} 捨てた塊{drop}\n  ", "要確認" if report else "OK", report, "未割当:", left)
 
 if __name__ == "__main__":
     work, out = sys.argv[1:3]
